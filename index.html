@@ -108,9 +108,26 @@ td.p{white-space:normal;min-width:190px}
   <label for="l-mail">Adresse e-mail</label><input id="l-mail" type="email" autocomplete="username" inputmode="email">
   <label for="l-pass">Mot de passe</label><input id="l-pass" type="password" autocomplete="current-password">
   <button class="btn" id="l-btn">Se connecter</button>
-<button class="del" type="button" id="l-new" style="color:var(--ac);margin-top:6px">Créer mon compte</button>
+<button class="btn sec" type="button" id="l-new" style="margin-top:8px">Créer un compte</button>
   <div id="l-msg" class="msg"></div>
   <button class="del" id="l-forgot" style="color:var(--ac);margin-top:6px">Mot de passe oublié ?</button>
+ </div>
+</div>
+<div id="prof" class="modal" hidden style="z-index:110;overflow:auto" role="dialog" aria-modal="true" aria-labelledby="p-title">
+ <div class="card mbox">
+  <h2 id="p-title" style="font-size:18px;margin:0 0 6px">Mon profil</h2>
+  <img id="p-img" alt="Photo de profil" hidden style="width:96px;height:96px;border-radius:50%;object-fit:cover">
+  <div id="p-photo-box"><label for="p-photo">Photo de profil</label><input id="p-photo" type="file" accept="image/*"></div>
+  <label for="p-nom">Nom complet</label><input id="p-nom" autocomplete="name" maxlength="60">
+  <label for="p-tel">Numéro de téléphone</label><input id="p-tel" type="tel" autocomplete="tel" maxlength="20">
+  <div id="p-new">
+   <label for="p-mail">Adresse e-mail</label><input id="p-mail" type="email" autocomplete="email">
+   <label for="p-pw">Mot de passe (6 caractères au moins)</label><input id="p-pw" type="password" autocomplete="new-password">
+   <label for="p-pw2">Confirmer le mot de passe</label><input id="p-pw2" type="password" autocomplete="new-password">
+  </div>
+  <div id="p-msg" class="msg" role="status"></div>
+  <button class="btn" type="button" id="p-ok" style="margin-top:8px">Enregistrer</button>
+  <button class="btn sec" type="button" id="p-no" style="margin-top:8px">Annuler</button>
  </div>
 </div>
 <div id="edit" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="e-title">
@@ -129,7 +146,7 @@ td.p{white-space:normal;min-width:190px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import {getFirestore,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot,query,orderBy,where} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {getFirestore,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot,query,orderBy,where,getDoc,setDoc} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail,createUserWithEmailAndPassword} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const firebaseConfig={
@@ -168,18 +185,58 @@ const claude={use:async n=>{
 /* Connexion */
 const L=id=>document.getElementById(id);
 function lmsg(t,ok){const m=L("l-msg");m.className="msg "+(ok?"ok":"err");m.textContent=t}
-let dejaConnecte=false;
-onAuthStateChanged(auth,u=>{
- if(u)dejaConnecte=true;else if(dejaConnecte){location.reload();return}
- if(u){L("login").hidden=true;L("logout").hidden=false;dbResolve(dbShim)}
- else{L("login").hidden=false;L("logout").hidden=true}
-});
-L("l-new").onclick=async()=>{
- const em=L("l-mail").value.trim(),pw=L("l-pass").value;
- if(!em||pw.length<6){lmsg("Saisissez votre e-mail et un nouveau mot de passe de 6 caractères au moins, puis touchez « Créer mon compte ».");return}
- try{await createUserWithEmailAndPassword(auth,em,pw)}
- catch(e){lmsg(e.code==="auth/email-already-in-use"?"Ce compte existe déjà : connectez-vous.":e.code==="auth/admin-restricted-operation"?"La création de comptes est désactivée par l’administrateur.":"Création impossible : "+(e.code||e.message))}
+let dejaConnecte=false,profil=null,inscription=null,mode="profil",photo="";
+const net=t=>String(t||"").replace(/[<>&"'`]/g,"").replace(/^[=+@-]+/,"").trim();
+const pmsg=(t,ok)=>{const m=L("p-msg");m.className="msg "+(ok?"ok":"err");m.textContent=t};
+const bp=document.createElement("button");bp.type="button";bp.className="btn sec";bp.hidden=true;bp.style.marginLeft="auto";
+L("logout").before(bp);L("logout").style.marginLeft="6px";
+function voirPhoto(){const i=L("p-img");i.hidden=!photo;if(photo)i.src=photo}
+function ouvrir(m){
+ mode=m;pmsg("");L("p-new").hidden=m!=="nouveau";L("p-photo-box").hidden=false;L("p-photo").value="";
+ L("p-title").textContent=m==="nouveau"?"Créer un compte":m==="completer"?"Complétez votre profil":"Mon profil";
+ L("p-ok").textContent=m==="nouveau"?"Créer mon compte":"Enregistrer";L("p-no").hidden=m==="completer";
+ L("p-nom").value=profil?profil.nom:"";L("p-tel").value=profil?profil.tel:"";photo=(profil&&profil.photo)||"";voirPhoto();L("prof").hidden=false;
+}
+function appliquer(){
+ const c=L("f-ctrl");c.innerHTML="";c.add(new Option(profil.nom,profil.nom,true,true));c.disabled=true;L("e-ctrl").disabled=true;
+ bp.textContent="";if(profil.photo){const i=new Image();i.src=profil.photo;i.alt="";i.style.cssText="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px";bp.append(i)}
+ bp.append(profil.nom);bp.hidden=false;L("prof").hidden=true;dbResolve(dbShim);
+}
+async function sauver(data){await setDoc(doc(fdb,"profils",auth.currentUser.uid),data);profil=data;appliquer()}
+L("p-photo").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{const b=await createImageBitmap(f),c=document.createElement("canvas"),m=Math.min(b.width,b.height);c.width=c.height=200;
+  c.getContext("2d").drawImage(b,(b.width-m)/2,(b.height-m)/2,m,m,0,0,200,200);photo=c.toDataURL("image/jpeg",.8);voirPhoto()}
+ catch(x){pmsg("Image illisible.")}
 };
+L("p-ok").onclick=async()=>{
+ const data={nom:net(L("p-nom").value),tel:L("p-tel").value.trim(),photo};
+ if(data.nom.length<3){pmsg("Saisissez votre nom complet.");return}
+ if(!/^[+0-9 ]{9,20}$/.test(data.tel)){pmsg("Saisissez un numéro de téléphone valide.");return}
+ L("p-ok").disabled=true;
+ try{
+  if(mode==="nouveau"){
+   const pw=L("p-pw").value;
+   if(pw.length<6)pmsg("Le mot de passe doit avoir 6 caractères au moins.");
+   else if(pw!==L("p-pw2").value)pmsg("Les deux mots de passe sont différents.");
+   else{inscription=data;await createUserWithEmailAndPassword(auth,L("p-mail").value.trim(),pw)}
+  }else await sauver(data);
+ }catch(e){inscription=null;pmsg(e.code==="auth/email-already-in-use"?"Ce compte existe déjà : connectez-vous.":e.code==="auth/invalid-email"?"Adresse e-mail invalide.":"Impossible : "+(e.code||e.message))}
+ L("p-ok").disabled=false;
+};
+L("l-new").onclick=()=>ouvrir("nouveau");
+L("p-no").onclick=()=>{L("prof").hidden=true};
+bp.onclick=()=>ouvrir("profil");
+onAuthStateChanged(auth,async u=>{
+ if(u)dejaConnecte=true;else if(dejaConnecte){location.reload();return}
+ L("login").hidden=!!u;L("logout").hidden=!u;
+ if(!u)return;
+ try{
+  if(inscription){const d=inscription;inscription=null;await sauver(d);return}
+  const d=await getDoc(doc(fdb,"profils",u.uid));
+  if(d.exists()){profil=d.data();appliquer()}else ouvrir("completer");
+ }catch(e){ouvrir("completer");pmsg("Profil inaccessible : "+(e.code||e.message))}
+});
 async function doLogin(){
  const em=L("l-mail").value.trim(),pw=L("l-pass").value;
  if(!em||!pw){lmsg("Saisissez l’e-mail et le mot de passe.");return}
